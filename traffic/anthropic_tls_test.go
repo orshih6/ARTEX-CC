@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -194,4 +195,118 @@ func TestAnthropicThroughRunnerTag(t *testing.T) {
 	}
 	mac, _ := proxyURL.User.Password()
 	assertNotOnDisk(t, []string{testAPIKey, testOAuthToken, mac}, tr.dir, data)
+}
+
+// A WebSocket upgrade to an Anthropic host is refused with 502 and never
+// reaches upstream.
+func TestAnthropicWebSocketRefused(t *testing.T) {
+	var reached atomic.Int32
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		w.WriteHeader(http.StatusSwitchingProtocols)
+	}))
+	t.Cleanup(api.Close)
+	apiURL, _ := url.Parse(api.URL)
+	tr, data, log := anthropicSetup(t, apiURL.Host, false)
+	req := anthropicRequest(t, api.URL, false)
+	req.Method = http.MethodGet
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+	res, err := proxyClient(t, tr).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), errAnthropicWebSocket.Error()) {
+		t.Errorf("status %d %q, want the upgrade refused", res.StatusCode, body)
+	}
+	closeAudit(t, tr, log)
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("upstream got %d requests", n)
+	}
+	if n, _ := tr.Count(); n != 0 {
+		t.Errorf("target store has %d exchanges", n)
+	}
+	assertNotOnDisk(t, []string{testAPIKey, testOAuthToken}, tr.dir, data)
+}
+
+// A CONNECT to a target carrying a request whose Host header names an
+// Anthropic host is refused: the tunnel's upstream was not verified as that
+// host, so the credential never reaches it.
+func TestAnthropicHostOverTargetConnectRefused(t *testing.T) {
+	var reached atomic.Int32
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached.Add(1)
+		_, _ = w.Write([]byte(`{"id":"msg_1"}`))
+	}))
+	t.Cleanup(target.Close)
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(target.URL, "https://"))
+	tr, data, log := anthropicSetup(t, "api.anthropic.test:"+port, false)
+	req := anthropicRequest(t, target.URL, false)
+	req.Host = "api.anthropic.test:" + port
+	res, err := proxyClient(t, tr).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway || !strings.Contains(string(body), "upstream certificate was not verified") {
+		t.Errorf("status %d %q, want the request refused", res.StatusCode, body)
+	}
+	closeAudit(t, tr, log)
+	if n := reached.Load(); n != 0 {
+		t.Fatalf("the target got %d requests", n)
+	}
+	if n, _ := tr.Count(); n != 0 {
+		t.Errorf("target store has %d exchanges", n)
+	}
+	assertNotOnDisk(t, []string{testAPIKey, testOAuthToken}, tr.dir, data)
+}
+
+// A CONNECT to an Anthropic host carrying a request whose Host header names
+// another host the verified certificate covers is sent to the Anthropic
+// server, so it belongs to the anthropic stream: masked, and kept out of the
+// target store.
+func TestAnthropicConnectWithOtherHost(t *testing.T) {
+	var host atomic.Value
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host.Store(r.Host)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","content":[{"type":"text","text":"COMPLETION-MARKER"}]}`))
+	}))
+	t.Cleanup(api.Close)
+	apiURL, _ := url.Parse(api.URL)
+	tr, data, log := anthropicSetup(t, apiURL.Host, false)
+	req := anthropicRequest(t, api.URL, false)
+	req.Host = "example.com:" + apiURL.Port()
+	res, err := proxyClient(t, tr).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", res.StatusCode)
+	}
+	if h, _ := host.Load().(string); h != "example.com:"+apiURL.Port() {
+		t.Fatalf("upstream got Host %q", h)
+	}
+	closeAudit(t, tr, log)
+	if n, _ := tr.Count(); n != 0 {
+		t.Errorf("target store has %d exchanges", n)
+	}
+	if recs := readJSONL(t, filepath.Join(data, "audit", "anthropic.jsonl")); len(recs) != 1 {
+		t.Errorf("anthropic stream has %d records, want 1", len(recs))
+	}
+	lines := storeLines(t, data)
+	if len(lines) != 1 {
+		t.Fatalf("anthropic store has %d lines", len(lines))
+	}
+	h, _ := lines[0]["request_headers"].(map[string]any)
+	if fmt.Sprint(h["X-Api-Key"]) != "["+maskedValue+"]" || fmt.Sprint(h["Authorization"]) != "[Bearer "+maskedValue+"]" {
+		t.Errorf("stored request headers = %v", h)
+	}
+	assertNotOnDisk(t, []string{testAPIKey, testOAuthToken, "COMPLETION-MARKER"}, tr.dir, data)
 }

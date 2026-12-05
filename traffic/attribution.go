@@ -66,6 +66,9 @@ type Attribution struct {
 type connAttr struct {
 	Attribution
 	tunnel bool
+	// connect is the authority of the connection's CONNECT as the client
+	// sent it, the server its intercepted requests are sent to.
+	connect string
 }
 
 // SetTagKey sets the key tags are minted and verified with. Without one
@@ -169,6 +172,9 @@ func (t *Traffic) attribute(f *mproxy.Flow) {
 		return
 	}
 	a := &connAttr{Attribution: t.readTag(f.Request.Header).attribution(), tunnel: connect}
+	if raw := f.Request.Raw(); connect && raw != nil {
+		a.connect = raw.Host
+	}
 	a.ClientAddr = clientIP(cc.ClientConn)
 	t.conns.Store(cc.ClientConn, a)
 }

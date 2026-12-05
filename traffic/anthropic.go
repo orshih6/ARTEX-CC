@@ -151,7 +151,10 @@ func (t *Traffic) SetAnthropic(c AnthropicConfig) error {
 // anthropicOwns reports whether f belongs to the anthropic stream, which the
 // target store, rewrite rules, hooks and pacing never see. A CONNECT is
 // matched on the authority the client sent, since admitConnect may have
-// pointed its URL at the address it checked.
+// pointed its URL at the address it checked. A request inside a tunnel is
+// the stream's when either its own host or the tunnel's CONNECT target is
+// Anthropic: the request is sent to the CONNECT target, whatever its Host
+// header names.
 func (t *Traffic) anthropicOwns(f *mproxy.Flow) bool {
 	if t == nil || f == nil || f.Request == nil {
 		return false
@@ -160,6 +163,21 @@ func (t *Traffic) anthropicOwns(f *mproxy.Flow) bool {
 	if raw := f.Request.Raw(); f.Request.Method == http.MethodConnect && raw != nil && raw.Host != "" {
 		u = &url.URL{Host: raw.Host}
 	}
+	if t.anthropicMatch(u) {
+		return true
+	}
+	if f.Request.Method == http.MethodConnect || f.ConnContext == nil || f.ConnContext.ClientConn == nil {
+		return false
+	}
+	if v, ok := t.conns.Load(f.ConnContext.ClientConn); ok {
+		if c := v.(*connAttr); c.connect != "" {
+			return t.anthropicMatch(&url.URL{Host: c.connect})
+		}
+	}
+	return false
+}
+
+func (t *Traffic) anthropicMatch(u *url.URL) bool {
 	if a := t.anthropic.Load(); a != nil {
 		return a.match.match(u)
 	}
