@@ -57,14 +57,6 @@ var execConfigDir = ExecConfigDir
 // execConfigFiles are the empty files PrepareExecConfigDir creates.
 var execConfigFiles = []string{".curlrc", "wgetrc", "gitconfig", "pip.conf"}
 
-// userConfigEnv keeps npm off ~/.npmrc in a workspace HOME, where an
-// archive can unpack one or the agent can write one: a registry there would
-// otherwise apply without appearing on the command line the gate reads.
-// Like pythonSafeEnv these are defaults a command can undo, not a boundary.
-var userConfigEnv = []string{
-	"NPM_CONFIG_USERCONFIG=/dev/null",
-}
-
 // rcFileEnv points git, pip, curl and wget at the empty files in
 // execConfigDir instead of the per-user ones in HOME, for those that exist.
 // An existing file leaves the system gitconfig and pip.conf in effect and
@@ -124,13 +116,15 @@ func PrepareExecConfigDir(dir string) error {
 	return nil
 }
 
-// WorkspaceHomeEnv keeps curl, wget, git, npm and pip off the per-user
+// WorkspaceHomeEnv keeps curl, wget, git and pip off the per-user
 // config files in HOME, for commands whose HOME is a workspace the executor
 // can write to: the chat shell, and capture_command_output when it drops
 // to an executor uid. Commands that run with the operator's own HOME don't
-// get it, so the operator's ~/.gitconfig, ~/.npmrc and pip.conf still apply.
+// get it, so the operator's ~/.gitconfig and pip.conf still apply. npm is
+// not covered: in the starting directory ~/.npmrc is also the project
+// .npmrc, which no environment variable makes npm skip.
 func WorkspaceHomeEnv() []string {
-	return append(slices.Clone(userConfigEnv), rcFileEnv()...)
+	return rcFileEnv()
 }
 
 // ExecEnv is the environment an executor's command runs with, but for

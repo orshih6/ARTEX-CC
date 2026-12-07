@@ -40,8 +40,7 @@ func TestExecEnvRCFiles(t *testing.T) {
 	setExecConfigDir(t, dir)
 	in := []string{"PATH=/usr/bin", "CURL_HOME=/evil", "WGETRC=/evil/wgetrc", "XDG_CONFIG_HOME=/evil", "GIT_CONFIG_GLOBAL=/evil/gitconfig",
 		"GIT_CONFIG_NOSYSTEM=0", "NPM_CONFIG_USERCONFIG=/evil/npmrc", "npm_config_userconfig=/evil/npmrc", "PIP_CONFIG_FILE=/evil/pip.conf"}
-	base := []string{"PATH=/usr/bin", "PYTHONPYCACHEPREFIX=" + PythonPycachePrefix, "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1",
-		"NPM_CONFIG_USERCONFIG=/dev/null"}
+	base := []string{"PATH=/usr/bin", "PYTHONPYCACHEPREFIX=" + PythonPycachePrefix, "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1"}
 	with := func(rc ...string) []string { return append(base[:len(base):len(base)], rc...) }
 	if got, want := workspaceEnv(in, nil), with("GIT_CONFIG_GLOBAL=/dev/null", "PIP_CONFIG_FILE=/dev/null"); !slices.Equal(got, want) {
 		t.Errorf("without %s, ExecEnv = %v", dir, got)
@@ -394,8 +393,8 @@ func TestCaptureCommandOutputEnv(t *testing.T) {
 			t.Errorf("the command lacks %q:\n%s", want, out)
 		}
 	}
-	// HOME is the operator's own, so their git, npm and pip config applies.
-	for _, name := range []string{"NPM_CONFIG_USERCONFIG", "GIT_CONFIG_GLOBAL", "PIP_CONFIG_FILE", "CURL_HOME", "WGETRC"} {
+	// HOME is the operator's own, so their git and pip config applies.
+	for _, name := range []string{"GIT_CONFIG_GLOBAL", "PIP_CONFIG_FILE", "CURL_HOME", "WGETRC"} {
 		if strings.Contains(out, name+"=") {
 			t.Errorf("the command has %s set with the operator's HOME:\n%s", name, out)
 		}
