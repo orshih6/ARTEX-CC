@@ -23,13 +23,16 @@ func setExecConfigDir(t *testing.T, dir string) {
 }
 
 func TestExecEnv(t *testing.T) {
-	setExecConfigDir(t, filepath.Join(t.TempDir(), "missing"))
 	in := []string{"PATH=/usr/bin", "ARTEX_PG=postgres://u:p@db/x", "ANTHROPIC_API_KEY=s", "CLAUDE_CODE_OAUTH_TOKEN=o", "MY_SECRET=x", "HOME=/root", "LANG=C", "NMAP_PRIVILEGED=1", "LC_FOO=x"}
-	want := []string{"PATH=/usr/bin", "LANG=C", "NMAP_PRIVILEGED=1", "HTTP_PROXY=http://127.0.0.1:8788", "PYTHONPYCACHEPREFIX=" + PythonPycachePrefix, "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1",
-		"NPM_CONFIG_USERCONFIG=/dev/null", "GIT_CONFIG_GLOBAL=/dev/null", "PIP_CONFIG_FILE=/dev/null"}
+	want := []string{"PATH=/usr/bin", "LANG=C", "NMAP_PRIVILEGED=1", "HTTP_PROXY=http://127.0.0.1:8788", "PYTHONPYCACHEPREFIX=" + PythonPycachePrefix, "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1"}
 	if got := ExecEnv(in, []string{"HTTP_PROXY=http://127.0.0.1:8788"}); !slices.Equal(got, want) {
 		t.Errorf("ExecEnv = %v", got)
 	}
+}
+
+// workspaceEnv is the environment of a command whose HOME is a workspace.
+func workspaceEnv(environ, extra []string) []string {
+	return append(ExecEnv(environ, extra), WorkspaceHomeEnv()...)
 }
 
 func TestExecEnvRCFiles(t *testing.T) {
@@ -40,7 +43,7 @@ func TestExecEnvRCFiles(t *testing.T) {
 	base := []string{"PATH=/usr/bin", "PYTHONPYCACHEPREFIX=" + PythonPycachePrefix, "PYTHONDONTWRITEBYTECODE=1", "PYTHONSAFEPATH=1", "PYTHONNOUSERSITE=1",
 		"NPM_CONFIG_USERCONFIG=/dev/null"}
 	with := func(rc ...string) []string { return append(base[:len(base):len(base)], rc...) }
-	if got, want := ExecEnv(in, nil), with("GIT_CONFIG_GLOBAL=/dev/null", "PIP_CONFIG_FILE=/dev/null"); !slices.Equal(got, want) {
+	if got, want := workspaceEnv(in, nil), with("GIT_CONFIG_GLOBAL=/dev/null", "PIP_CONFIG_FILE=/dev/null"); !slices.Equal(got, want) {
 		t.Errorf("without %s, ExecEnv = %v", dir, got)
 	}
 	if err := PrepareExecConfigDir(dir); err != nil {
@@ -75,7 +78,7 @@ func TestExecEnvRCFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if got := ExecEnv(in, nil); !slices.Equal(got, step.want) {
+		if got := workspaceEnv(in, nil); !slices.Equal(got, step.want) {
 			t.Errorf("without %q, ExecEnv = %v, want %v", step.remove, got, step.want)
 		}
 	}
@@ -119,7 +122,7 @@ func execRCHome(t *testing.T, name, content string) (string, []string) {
 	if err := os.WriteFile(filepath.Join(home, name), []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return home, append(ExecEnv(os.Environ(), nil), "HOME="+home, "XDG_CONFIG_HOME="+home)
+	return home, append(workspaceEnv(os.Environ(), nil), "HOME="+home, "XDG_CONFIG_HOME="+home)
 }
 
 func TestExecEnvIgnoresWorkspaceCurlrc(t *testing.T) {
@@ -389,6 +392,12 @@ func TestCaptureCommandOutputEnv(t *testing.T) {
 	for _, want := range append(proxy, "PYTHONSAFEPATH=1", "HOME=/home/operator") {
 		if !strings.Contains(out, want+"\n") {
 			t.Errorf("the command lacks %q:\n%s", want, out)
+		}
+	}
+	// HOME is the operator's own, so their git, npm and pip config applies.
+	for _, name := range []string{"NPM_CONFIG_USERCONFIG", "GIT_CONFIG_GLOBAL", "PIP_CONFIG_FILE", "CURL_HOME", "WGETRC"} {
+		if strings.Contains(out, name+"=") {
+			t.Errorf("the command has %s set with the operator's HOME:\n%s", name, out)
 		}
 	}
 }

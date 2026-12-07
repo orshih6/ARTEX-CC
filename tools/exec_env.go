@@ -57,11 +57,10 @@ var execConfigDir = ExecConfigDir
 // execConfigFiles are the empty files PrepareExecConfigDir creates.
 var execConfigFiles = []string{".curlrc", "wgetrc", "gitconfig", "pip.conf"}
 
-// userConfigEnv is added to every executor command unconditionally, so npm
-// reads no ~/.npmrc from HOME, where an archive can unpack one or the agent
-// can write one: a registry there would otherwise apply without appearing
-// on the command line the gate reads. Like pythonSafeEnv these are defaults
-// a command can undo, not a boundary.
+// userConfigEnv keeps npm off ~/.npmrc in a workspace HOME, where an
+// archive can unpack one or the agent can write one: a registry there would
+// otherwise apply without appearing on the command line the gate reads.
+// Like pythonSafeEnv these are defaults a command can undo, not a boundary.
 var userConfigEnv = []string{
 	"NPM_CONFIG_USERCONFIG=/dev/null",
 }
@@ -125,20 +124,27 @@ func PrepareExecConfigDir(dir string) error {
 	return nil
 }
 
+// WorkspaceHomeEnv keeps curl, wget, git, npm and pip off the per-user
+// config files in HOME, for commands whose HOME is a workspace the executor
+// can write to: the chat shell, and capture_command_output when it drops
+// to an executor uid. Commands that run with the operator's own HOME don't
+// get it, so the operator's ~/.gitconfig, ~/.npmrc and pip.conf still apply.
+func WorkspaceHomeEnv() []string {
+	return append(slices.Clone(userConfigEnv), rcFileEnv()...)
+}
+
 // ExecEnv is the environment an executor's command runs with, but for
-// HOME: the allowlisted variables of environ, then extra and the Python,
-// user config and rc file hardening variables.
+// HOME and WorkspaceHomeEnv: the allowlisted variables of environ, then
+// extra and the Python hardening variables.
 func ExecEnv(environ, extra []string) []string {
-	out := make([]string, 0, len(environ)+len(extra)+len(pythonSafeEnv)+len(userConfigEnv)+4)
+	out := make([]string, 0, len(environ)+len(extra)+len(pythonSafeEnv))
 	for _, kv := range environ {
 		if name, _, ok := strings.Cut(kv, "="); ok && execEnvNames[name] {
 			out = append(out, kv)
 		}
 	}
 	out = append(out, extra...)
-	out = append(out, pythonSafeEnv...)
-	out = append(out, userConfigEnv...)
-	return append(out, rcFileEnv()...)
+	return append(out, pythonSafeEnv...)
 }
 
 // UnprivilegedEnv drops NMAP_PRIVILEGED from env, for commands run with

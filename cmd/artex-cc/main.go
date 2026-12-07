@@ -624,11 +624,6 @@ func cmdServe(args []string) {
 	reg := tools.NewRegistry()
 	tools.RegisterAll(reg, s, engCfg.TaskID, engCfg.ExplorationID)
 
-	if os.Geteuid() == 0 {
-		if err := tools.PrepareExecConfigDir(tools.ExecConfigDir); err != nil {
-			slog.Warn("executors' curl and wget will read rc files from the workspace", "path", tools.ExecConfigDir, "err", err)
-		}
-	}
 	evStore := evidence.NewStore(*dataDir)
 	if execCfg.Drop {
 		if err := tools.ClaimExecUID(execCfg.UID); err != nil {
@@ -815,6 +810,11 @@ func cmdServe(args []string) {
 		if setupToken, err = restAPI.IssueSetupToken(); err != nil {
 			slog.Error("generating setup token failed", "err", err)
 			os.Exit(1)
+		}
+	}
+	if os.Geteuid() == 0 && (execCfg.Drop || chatShell) {
+		if err := tools.PrepareExecConfigDir(tools.ExecConfigDir); err != nil {
+			slog.Warn("executors' curl and wget will read rc files from the workspace", "path", tools.ExecConfigDir, "err", err)
 		}
 	}
 	proxyListen := ""
